@@ -110,6 +110,56 @@ against the live URL, cold cache: page load to ready **7–9 s**, Shell 27 ms,
 **first Python run 10.5–11 s** (pulls ~12 MiB in 256 KiB ranges), then ~0.4 s;
 C 0.3 s, Lua 0.3 s. All four examples print the expected output.
 
+## Image on a CDN, pen anywhere
+
+Goal: the image lives once at a fixed, versioned URL; a pen is one small HTML
+file on any other site.
+
+**What a host must send** for a cross-origin page to read the image:
+`Access-Control-Allow-Origin: *` and `206` answers to `Range: bytes=a-b`
+(a single range is a CORS-safelisted header, so there is no preflight).
+unkernel's own HTTP disk also reads the total size from `Content-Range`,
+which a cross-origin page sees only with `Access-Control-Expose-Headers:
+Content-Range` (or `*`).
+
+- **here.now, cross-origin:** `ACAO: *`, `206`, CORP `cross-origin`, but no
+  `Access-Control-Expose-Headers`. Checked with curl and in Chromium from
+  another origin: the fetch succeeds, `content-range` reads `null`, so
+  `createKernel({ distro: url })` fails with "server does not support Range
+  requests". With run-in-linux's chunked reader (below) it works, because the
+  size comes from the manifest: a one-chunk manifest pointing at
+  `https://meadow-wreath-8vaa.here.now/pen.erofs` booted a pen on another
+  origin and ran shell + Python.
+- **jsDelivr from GitHub** (chosen): files over 20 MB are refused, so the image
+  is split into 16 MiB chunks plus a manifest (`images/pen-v1/pen-v1.json`:
+  size, chunk size, sha256, chunk names; `npm run split:image`).
+  `https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.1.0/images/pen-v1/pen-v1.json`
+  answers `206`, `ACAO: *`, `Access-Control-Expose-Headers: *`,
+  `Cache-Control: public, max-age=31536000, immutable`. A tag never changes,
+  so the URL is immutable; a new image gets a new name (`pen-v2`).
+- **npm** (`run-in-linux-images`, prepared, not published): the same files at
+  `https://cdn.jsdelivr.net/npm/run-in-linux-images@1.0.0/pen-v1/pen-v1.json`.
+
+`createLinux({ image: "<manifest>.json" })` opens the chunks as a read-only
+block device (`src/chunked.js`, ~80 lines): 256 KiB blocks, one Range request
+per miss plus 1 MiB of read-ahead, never across a chunk file.
+
+**Pen:** https://lemon-ponder-j6b8.here.now/ (`demo/pen/index.html`, 3 KiB):
+kernel, lib and image all from jsDelivr, nothing else hosted. Chromium via
+Playwright on the live URL, cold browser cache, bytes on the wire:
+
+| step | jsDelivr pen | same-site demo (meadow-wreath) |
+| --- | --- | --- |
+| load + boot | 7.85 MiB: kernel wasm 4.6, image 2.7, JS 0.5 · ready 1.4–3.0 s | 9.1 MiB: kernel 4.6, image 4.0, JS 0.5 · ready ~6 s |
+| first shell run | +5.0 MiB image · 0.6–0.7 s | 0 (the page's boot check already ran `sh`) · 17 ms |
+| first Python run | +5.25 MiB image · ~1.1 s | +6.3 MiB image · 4.2 s |
+| total | **18.1 MiB** | **15.4 MiB** |
+
+Both read about half of the 27 MiB image. The chunked reader reads ~2.7 MiB
+more (its fixed 1 MiB read-ahead) but jsDelivr's latency makes it faster than
+the same-site demo here. Later runs fetch nothing. Numbers are from one box
+and one home connection, two runs each.
+
 ## Compared
 
 | | how | languages | boot / size | license | fit for pens |
