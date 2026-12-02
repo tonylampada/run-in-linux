@@ -82,10 +82,12 @@ page's thread by default; `worker: true` (marked experimental) would move it off
 
 ## Where it falls short
 
-- **No network in a pen.** Browsers need a Wisp proxy for guest TCP; unkernel.dev's
-  accepts only known origins. So no `pip install` / `apk add` at page time:
-  languages must be **baked into an image you host** (CORS + Range; GitHub Pages
-  works, GitHub release assets don't send CORS).
+- **No general network in a pen.** Browsers need a Wisp proxy for guest TCP;
+  unkernel.dev's accepts only known origins. So no `apk add` or arbitrary
+  sockets at page time: languages must be **baked into an image you host**
+  (CORS + Range; GitHub Pages works, GitHub release assets don't send CORS).
+  `pip install` and `npm install` do work since v0.2.0, through the page's
+  `fetch()` (see "pip and npm" below).
 - **Image building has traps** (all handled in the script, found the hard way):
   the kernel reads only **zstd** erofs (lz4 → `Bus error`, deflate → silently
   not mounted); Alpine's `mkfs.erofs` has no zstd, so the script packs in a
@@ -98,7 +100,8 @@ page's thread by default; `worker: true` (marked experimental) would move it off
 - Interactive stdin needs `spawn()` + a terminal widget; the lib only does batch runs.
 - Headless test quirk: Playwright's rAF-based waits (`click`, default
   `waitForFunction`) hung against the page while the kernel ran; polling waits
-  were fine and screenshots rendered. Not chased further.
+  were fine. In round 4 `page.screenshot` timed out too (60 s) on the pen-v2
+  page after the kernel had run, so that run has no screenshot. Not chased further.
 
 ## Live demo on here.now
 
@@ -159,6 +162,65 @@ Both read about half of the 27 MiB image. The chunked reader reads ~2.7 MiB
 more (its fixed 1 MiB read-ahead) but jsDelivr's latency makes it faster than
 the same-site demo here. Later runs fetch nothing. Numbers are from one box
 and one home connection, two runs each.
+
+## pip and npm (v0.2.0)
+
+**Image `pen-v2`**: pen-v1 plus Alpine's `nodejs` (24.22), `npm` (11.12),
+`py3-pip` (26.1) and `curl`. **62.6 MiB** (pen-v1: 26.7), 4 chunks of 16 MiB,
+built in 80 s (`npm run build:image:v2`). Alpine, not Debian: same base as v1,
+and the packages exist there.
+
+**Bridge** (`src/net.js`, ~110 lines): `createLinux({ image, net: true })`.
+No proxy runs in the guest. unkernel's SDK already has `fetchRoutes()`: a
+network backend that answers the guest's plain-HTTP requests to named hosts
+with a JS function. The lib routes the four allowed hosts (pypi.org,
+files.pythonhosted.org, registry.npmjs.org, cdn.jsdelivr.net) to a handler
+that calls `fetch("https://" + host + path)`, so TLS ends in the page. At
+boot, `/etc/pip.conf` and `/etc/npmrc` point pip and npm at
+`http://pypi.org/simple` and `http://registry.npmjs.org/`.
+- **Not an open proxy:** GET/HEAD only, port 80 only, those four names only.
+  Any other name resolves to a dead TEST-NET address: HTTP to it gets a 403
+  that names the allowlist, and every other port (443 included) is refused.
+  IP literals are refused. `run()` appends `run-in-linux: blocked
+  example.com:443 (network is limited to package hosts: …)` to stderr. The
+  default (`net` left out) has no network at all: `curl` says "Could not
+  resolve host".
+- **Links:** PyPI index pages and npm metadata name files with `https://`
+  URLs, which the guest can't reach. The handler rewrites `https://<allowed
+  host>` to `http://` in JSON/HTML answers. pip checks each wheel's sha256
+  from the index and npm checks each tarball's `integrity`, so the
+  rewritten URLs don't weaken integrity checks (the index itself comes from
+  the page's HTTPS fetch).
+- **Only `Accept` and a simple `Range` are forwarded**, so the browser makes
+  no CORS preflight (pip's and npm's Accept values are CORS-safelisted).
+- **A trap found in the browser, not in Node:** the browser decodes
+  gzip/br bodies but hides `Content-Encoding` from a cross-origin page while
+  `Content-Length` (the encoded size) stays visible. Passed through, that
+  length truncated a wheel ("Expected sha256 … Got …"). The bridge now
+  answers without Content-Length (chunked).
+- pip installs into `~/.local` (runs are not root); both work for imports
+  and `require` from any run directory. Installed packages last until the
+  page closes.
+
+**Measured** (Node 24.18 on this box; Chromium 1248 headless via Playwright on
+the live pen https://earthy-violet-nv43.here.now/, kernel + lib + image from
+jsDelivr at a commit URL, home connection, two runs):
+
+| | Node | Browser |
+| --- | --- | --- |
+| boot, offline (`?net=0`) | — | ready 2.1 s, 6.5 MiB on the wire |
+| boot with `net: true` (+ pip/npm config exec) | ~3 s | ready 3.0 s, 15.5 MiB (23–25 s on a cold jsDelivr cache, the first fetch of a new commit) |
+| `pip install requests` + import | 14–16 s | 19–29 s, +25.3 MiB (24.3 image, 1.0 from PyPI) |
+| `pip install rich` + import | 24 s | — |
+| `npm install left-pad` + require | 9 s | 16–23 s, +24.8 MiB (mostly image: node + npm) |
+| `npm install chalk@5` + import | 10 s | — |
+| `curl https://example.com` | refused, exit 7 | refused, exit 7, 60 ms |
+| `node -e` hello | — | 0.9 s first time |
+| whole session (boot, pip, npm, curl, node) | — | **65.5 MiB** on the wire, 64.5 of it from jsDelivr |
+
+Most of an install's time and bytes is the image: pip and npm are big
+programs read lazily from the CDN and run on an emulated CPU. The packages
+themselves were ~1 MiB.
 
 ## Compared
 
