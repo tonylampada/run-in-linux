@@ -1,6 +1,6 @@
 {
   "name": "run-in-linux",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run a command over a set of files in a real Linux (unkernel, Linux compiled to wasm), in Node or the browser",
   "license": "MIT",
   "type": "module",
@@ -15,9 +15,10 @@
     "test": "node --experimental-wasm-jspi --test test/*.test.js",
     "build:image": "node --experimental-wasm-jspi scripts/build-image.mjs",
     "serve": "node scripts/serve.mjs",
-    "build:site": "rm -rf site && mkdir site && cp demo/live/index.html site/ && cp src/index.js site/run-in-linux.js && cp src/chunked.js site/ && cp images/pen.erofs site/",
-    "split:image": "node scripts/split-image.mjs images/pen.erofs images/pen-v1",
-    "join:image": "cat images/pen-v1/pen-v1.erofs.* > images/pen.erofs"
+    "build:site": "rm -rf site && mkdir site && cp demo/live/index.html site/ && cp src/index.js site/run-in-linux.js && cp src/chunked.js src/net.js site/ && cp images/pen.erofs site/",
+    "split:image": "node scripts/split-image.mjs images/pen-v2.erofs images/pen-v2",
+    "join:image": "cat images/pen-v1/pen-v1.erofs.* > images/pen.erofs && cat images/pen-v2/pen-v2.erofs.* > images/pen-v2.erofs",
+    "build:image:v2": "IMAGE=pen-v2 node --experimental-wasm-jspi scripts/build-image.mjs python3 lua5.4 tcc tcc-libs-static musl-dev nodejs npm py3-pip curl"
   },
   "dependencies": {
     "unkernel": "0.3.0-261130-3ef745b"
@@ -34,6 +35,8 @@
     "unkernel",
     "sandbox",
     "codepen",
-    "python"
+    "python",
+    "pip",
+    "npm"
   ]
 }

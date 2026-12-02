@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- A pen with packages: one HTML file on any static host. The kernel, the lib
+     and the disk image (pen-v2: + node, npm, pip) come from jsDelivr; pip and
+     npm reach pypi.org and registry.npmjs.org through this page's fetch()
+     (createLinux({ net: true })), nothing else. ?cdn=<base> points it at
+     another copy of the repo, ?image=<manifest url> at another image, ?net=0
+     boots it offline. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>run-in-linux pen: pip + npm</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #222 }
+  textarea, pre { width: 100%; box-sizing: border-box; font: 13px/1.4 ui-monospace, monospace; border: 1px solid #ccc; border-radius: 6px; padding: .6rem }
+  textarea { height: 11rem }
+  pre { background: #111; color: #ddd; min-height: 5rem; white-space: pre-wrap }
+  .err { color: #f88 }
+  small { color: #666 }
+</style>
+<h1>Linux in a pen, with pip and npm</h1>
+<p>Shell, Python and Node on a real Linux kernel compiled to WebAssembly
+(<a href="https://unkernel.dev">unkernel</a>), booted in this tab. <code>pip install</code>
+and <code>npm install</code> work: their requests go out through this page's
+<code>fetch()</code>, to pypi.org, files.pythonhosted.org, registry.npmjs.org
+and cdn.jsdelivr.net only. Anything else is refused (try the curl example).
+Installs are slow (the CPU is emulated): tens of seconds.
+Library: <a href="https://github.com/tonylampada/run-in-linux">run-in-linux</a>.</p>
+<p>
+  <select id="lang"><option value="pip">pip install requests</option><option value="npm">npm install left-pad</option><option value="curl">curl example.com (refused)</option><option value="sh">shell</option><option value="py">Python</option><option value="js">Node</option></select>
+  <button id="run" disabled>booting…</button>
+  <small id="stats"></small>
+</p>
+<textarea id="code" spellcheck="false"></textarea>
+<pre id="out"></pre>
+
+<script type="importmap">
+{ "imports": { "unkernel": "https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261130-3ef745b/dist/web.mjs" } }
+</script>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const CDN = q.get("cdn") ?? "https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.2.0";
+const IMAGE = q.get("image") ?? `${CDN}/images/pen-v2/pen-v2.json`;
+const NET = q.get("net") !== "0";
+const examples = {
+  pip: { file: "main.sh", cmd: "sh main.sh", code: 'pip install requests\npython3 -c "import requests; print(requests.__version__)"' },
+  npm: { file: "main.sh", cmd: "sh main.sh", code: "npm install left-pad\nnode -e \"console.log(require('left-pad')('7', 3, '0'))\"" },
+  curl: { file: "main.sh", cmd: "sh main.sh", code: "curl -sS https://example.com" },
+  js: { file: "main.js", cmd: "node main.js", code: 'console.log("Node", process.version);\nconsole.log([3, 1, 2].sort());' },
+  sh: { file: "main.sh", cmd: "sh main.sh", code: 'uname -sm\nprintf "%s\\n" pear apple fig | sort\necho "$(( 6 * 7 ))"' },
+  py: { file: "main.py", cmd: "python3 main.py", code: 'import sys\nprint("Python", sys.version.split()[0])\nprint(sum(i * i for i in range(10)))' },
+};
+const $ = (id) => document.getElementById(id);
+const show = () => ($("code").value = examples[$("lang").value].code);
+$("lang").onchange = show;
+show();
+
+const { createLinux } = await import(`${CDN}/src/index.js`);
+const t0 = performance.now();
+const linux = await createLinux({ image: IMAGE, net: NET });
+const bootMs = Math.round(performance.now() - t0), readyMs = Math.round(performance.now());
+const stat = (extra = "") => ($("stats").textContent = `ready ${readyMs} ms after page start · boot ${bootMs} ms · image read ${(linux.imageStats.bytes / 2 ** 20).toFixed(1)} MiB · net ${NET ? "packages only" : "off"}${extra}`);
+stat();
+$("run").disabled = false;
+$("run").textContent = "Run";
+$("run").onclick = async () => {
+  const ex = examples[$("lang").value];
+  $("run").disabled = true;
+  $("out").textContent = "…";
+  const r = await linux.run({ files: { [ex.file]: $("code").value }, cmd: ex.cmd, timeoutMs: 600_000 });
+  $("out").innerHTML = "";
+  $("out").append(r.stdout, Object.assign(document.createElement("span"), { className: "err", textContent: r.stderr }));
+  $("out").dataset.code = r.code;
+  stat(` · run ${r.ms} ms, exit ${r.code}`);
+  window.lastRun = r;
+  $("run").disabled = false;
+};
+</script>
+</html>

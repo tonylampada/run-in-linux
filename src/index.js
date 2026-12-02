@@ -10,19 +10,30 @@
 // the machine: anything written outside the run directory stays).
 import { createKernel } from "unkernel";
 import { openChunkedImage } from "./chunked.js";
+import { ALLOWED, GUEST_SETUP, packageNet } from "./net.js";
 
 export { openChunkedImage } from "./chunked.js";
+export { ALLOWED, packageNet } from "./net.js";
 
 /**
  * Boot a Linux. `image` is a distro image: a path (Node), a URL (browser, read
  * lazily with Range requests), the URL of a chunked image's manifest (`.json`,
  * see chunked.js), or omitted for unkernel's base system (busybox shell only,
- * nothing to download besides the kernel). Other options go to unkernel's
- * createKernel() as they are.
+ * nothing to download besides the kernel). `net: true` lets pip and npm
+ * fetch packages through the page's fetch() (see net.js; the default is no
+ * network at all); any other `net` is unkernel's. Other options go to
+ * unkernel's createKernel() as they are.
  */
-export async function createLinux({ image, ...opts } = {}) {
+export async function createLinux({ image, net, ...opts } = {}) {
   if (typeof image === "string" && image.endsWith(".json")) image = await openChunkedImage(image);
-  const vm = await createKernel({ distro: image, ...opts });
+  let blocked = [];
+  const bridge = net === true;
+  if (bridge) net = packageNet({ onBlocked: (b) => blocked.push(b) });
+  const vm = await createKernel({ distro: image, net, ...opts });
+  if (bridge) {
+    const r = await vm.exec("sh", ["-c", GUEST_SETUP], { user: "root" });
+    if (r.exitCode) throw new Error(`network setup: ${r.stderr}`);
+  }
   let runs = 0;
 
   async function run({ files = {}, cmd, stdin, env, timeoutMs = 10_000 }) {
@@ -38,10 +49,14 @@ export async function createLinux({ image, ...opts } = {}) {
         });
         if (w.exitCode) throw new Error(`writing ${path}: ${w.stderr}`);
       }
+      blocked = [];
       const r = await vm.exec("sh", ["-c", cmd], { cwd, env, input: stdin, signal: AbortSignal.timeout(timeoutMs) });
+      // say plainly why a connection failed (the guest only sees "refused" or a 403)
+      const notes = [...new Set(blocked.map((b) => `${b.host}:${b.port}`))]
+        .map((h) => `run-in-linux: blocked ${h} (network is limited to package hosts: ${ALLOWED.join(", ")})\n`);
       return {
         stdout: r.stdout,
-        stderr: r.stderr,
+        stderr: r.stderr + notes.join(""),
         code: r.exitCode ?? 128 + r.signal,
         ms: Math.round(performance.now() - started),
       };
@@ -63,6 +78,7 @@ export async function createLinux({ image, ...opts } = {}) {
       await vm.exec("poweroff", [], { user: "root" }).catch(() => {});
       await Promise.race([vm.exited, new Promise((r) => setTimeout(r, 2000))]);
       vm.stop?.();
+      net?.close?.();
     },
   };
 }
