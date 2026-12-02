@@ -1,8 +1,16 @@
 {
   "name": "run-in-linux-images",
-  "version": "1.0.0",
-  "description": "Disk images for run-in-linux (unkernel, Linux in wasm): Alpine aarch64 with python3, lua5.4 and tcc, split in chunks under 20 MB",
+  "version": "1.1.0",
+  "description": "Disk images for run-in-linux (unkernel, Linux in wasm): Alpine aarch64 with python3, lua5.4, tcc (pen-v1) and also node, npm, pip, curl (pen-v2), split in chunks under 20 MB",
   "license": "SEE LICENSE IN README.md",
-  "repository": { "type": "git", "url": "git+https://github.com/tonylampada/run-in-linux.git", "directory": "images" },
-  "files": ["pen-v1/", "README.md"]
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tonylampada/run-in-linux.git",
+    "directory": "images"
+  },
+  "files": [
+    "pen-v1/",
+    "pen-v2/",
+    "README.md"
+  ]
 }

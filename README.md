@@ -28,6 +28,33 @@ console.log((await linux.run({ files: { "m.py": "print(6*7)" }, cmd: "python3 m.
 </script>
 ```
 
+### Packages: pip and npm (v0.2.0)
+
+```js
+const CDN = "https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.2.0";
+const linux = await createLinux({ image: `${CDN}/images/pen-v2/pen-v2.json`, net: true });
+await linux.run({ cmd: "pip install rich && python3 -c 'import rich; rich.print(\"[bold]hi\")'" });
+await linux.run({ files: { "m.js": "console.log(require('left-pad')('7', 3, '0'))" }, cmd: "npm install left-pad && node m.js" });
+await linux.run({ cmd: "curl https://example.com" });
+// → code 7, stderr ends with "run-in-linux: blocked example.com:443 (network is limited to package hosts: …)"
+```
+
+`net: true` gives the guest a network that reaches only `pypi.org`,
+`files.pythonhosted.org`, `registry.npmjs.org` and `cdn.jsdelivr.net`, over
+plain HTTP, port 80, GET/HEAD. Each request is answered by the page's own
+`fetch()` over HTTPS (TLS ends in the page; no relay or server anywhere), and
+those hosts all send `Access-Control-Allow-Origin: *`. pip and npm are pointed
+at `http://pypi.org/simple` and `http://registry.npmjs.org/` at boot. Index
+pages get their `https://` links to the allowed hosts rewritten to `http://`;
+pip's sha256 and npm's integrity hashes still check every file. Any other host
+or port is refused, and `run()` adds a `run-in-linux: blocked host:port` line
+to stderr. Without `net` (the default) there is no network at all. Live pen:
+https://earthy-violet-nv43.here.now/ (`demo/pen-v2/index.html`).
+
+Installs are slow because the CPU is emulated: `pip install requests` takes
+about 15 s in Node and 19–29 s in Chromium; `npm install left-pad` 9 s and
+16–23 s (FINDINGS.md has the bytes). Installed packages live until the page is closed.
+
 `image` is a file path (Node), a URL of a whole image (the server must answer
 Range requests and, cross-origin, expose `Content-Range`), or the URL of a
 chunked image's `.json` manifest (any host with CORS + Range; see
@@ -45,8 +72,8 @@ whether it's worth it.
 
 ```sh
 npm install
-npm run join:image    # images/pen.erofs from the committed chunks (Alpine + python3, lua5.4, tcc, 27 MiB)
-npm test              # Node: shell, stdin, timeout, python, lua, C
+npm run join:image    # images/pen.erofs (v1: Alpine + python3, lua5.4, tcc, 27 MiB) and images/pen-v2.erofs (+ node, npm, pip, curl, 63 MiB)
+npm test              # Node: shell, stdin, timeout, python, lua, C; pip/npm installs over the bridge (needs internet)
 npm run serve         # http://localhost:8080/demo/  (shell, Python, C, Lua in the tab)
 ```
 
@@ -71,14 +98,20 @@ An image is split into chunk files under 20 MB (jsDelivr's per-file limit)
 plus a manifest:
 
 ```sh
-npm run build:image && npm run split:image   # images/pen-v1/pen-v1.json + pen-v1.erofs.000, .001
-npm run join:image                           # chunks → images/pen.erofs (tests use it)
+npm run build:image:v2 && npm run split:image   # images/pen-v2/pen-v2.json + pen-v2.erofs.000 … .003
+npm run join:image                              # chunks → images/pen.erofs, images/pen-v2.erofs (tests use them)
 ```
+
+| image | contents | size | chunks |
+| --- | --- | --- | --- |
+| `pen-v1` | Alpine 3.24 aarch64 + python3, lua5.4, tcc | 26.7 MiB | 2 |
+| `pen-v2` | pen-v1 + nodejs 24, npm 11, py3-pip 26, curl | 62.6 MiB | 4 |
 
 The host must answer `Range: bytes=a-b` with `206` and send
 `Access-Control-Allow-Origin: *`. jsDelivr does both, with immutable caching:
 
 - `https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.1.0/images/pen-v1/pen-v1.json` (GitHub tag)
+- `https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.2.0/images/pen-v2/pen-v2.json` (GitHub tag)
 - `https://cdn.jsdelivr.net/npm/run-in-linux-images@1.0.0/pen-v1/pen-v1.json` (npm, once published)
 
 Never change a published image: publish `pen-v2` instead. FINDINGS.md has
@@ -95,10 +128,12 @@ match that package.json's version.
 
 | path | what |
 | --- | --- |
-| `src/index.js` | the lib (~70 lines) |
+| `src/index.js` | the lib (~90 lines) |
 | `src/chunked.js` | chunked image reader (manifest + Range on chunk files) |
-| `images/` | `run-in-linux-images` package: `pen-v1` chunks + manifest |
+| `src/net.js` | package bridge: allowlisted plain HTTP from the guest → `fetch()` |
+| `images/` | `run-in-linux-images` package: `pen-v1`, `pen-v2` chunks + manifests |
 | `demo/pen/index.html` | the pen: one file, everything from jsDelivr |
+| `demo/pen-v2/index.html` | pen with pip + npm (`net: true`), everything from jsDelivr |
 | `scripts/split-image.mjs` | image → chunks + manifest |
 | `test/` | Node tests |
 | `demo/index.html` | browser demo, 4 languages |
@@ -113,4 +148,5 @@ match that package.json's version.
 MIT. It depends on `unkernel` (npm, `MIT AND GPL-2.0-only`: SDK MIT, the kernel
 `unkernel.wasm` and its busybox GPL-2.0), loaded as a separate file, not
 linked into this code. Images built by `build:image` hold Alpine packages under
-their own licenses (Python PSF-2.0, Lua MIT, tcc LGPL-2.1, musl MIT, busybox GPL-2.0).
+their own licenses (Python PSF-2.0, Lua MIT, tcc LGPL-2.1, musl MIT, busybox GPL-2.0;
+pen-v2 adds Node.js MIT, npm Artistic-2.0, pip MIT, curl's curl license, ICU).
