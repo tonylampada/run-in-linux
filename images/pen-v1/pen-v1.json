@@ -1,0 +1,9 @@
+{
+  "size": 28033024,
+  "chunkSize": 16777216,
+  "sha256": "5dea763a4614109dd8a9d6751411ca980bca5a4469fad1d5cd7dbf6888ab85bc",
+  "chunks": [
+    "pen-v1.erofs.000",
+    "pen-v1.erofs.001"
+  ]
+}

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux in your tab: shell, Python, C and Lua on unkernel</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="A real Linux kernel compiled to WebAssembly, booted in this tab. Edit a program, press Run.">
+<style>
+  :root { --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --fg: #e6e8ee; --dim: #9aa3b2; --acc: #7cc4ff; --ok: #8fd18f; --err: #ff8a8a; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--dim); margin: 0 0 22px; max-width: 70ch; }
+  a { color: var(--acc); }
+  code { font-family: var(--mono); font-size: 0.92em; }
+  .app { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs button { background: none; border: 1px solid transparent; border-bottom: none; color: var(--dim); padding: 7px 14px; border-radius: 7px 7px 0 0; font: inherit; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); }
+  .cmdrow { display: flex; gap: 8px; align-items: center; padding: 10px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .cmdrow label { color: var(--dim); font-family: var(--mono); font-size: 13px; }
+  #cmd { flex: 1; min-width: 0; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); font: 13px var(--mono); padding: 6px 8px; }
+  #run { background: var(--acc); color: #06121f; border: 0; border-radius: 6px; padding: 7px 16px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  #run:disabled { opacity: 0.45; cursor: default; }
+  #code { display: block; width: 100%; height: 260px; resize: vertical; background: var(--bg); color: var(--fg); border: 0; padding: 12px 14px; font: 13.5px/1.5 var(--mono); tab-size: 4; outline: none; }
+  .outhead { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--err); }
+  #out { margin: 0; min-height: 120px; max-height: 360px; overflow: auto; padding: 10px 14px 14px; font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; border-top: 1px solid var(--line); }
+  #out .err { color: var(--err); }
+  .hint { color: var(--dim); font-size: 13px; margin: 8px 2px 0; }
+  section { margin-top: 34px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  ul { padding-left: 20px; margin: 6px 0; } li { margin: 4px 0; }
+  .note { color: var(--dim); font-size: 13.5px; }
+  .warn { border: 1px solid #6b4b1e; background: #2a1f10; color: #f3d19a; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A real Linux, in this tab</h1>
+  <p class="lede">The Linux kernel, compiled to WebAssembly by <a href="https://unkernel.dev">unkernel</a>, boots right here with an Alpine userland. Pick an example, edit it, press Run. Your file is written into the guest's filesystem and the command runs in a shell. Nothing goes to a server.</p>
+
+  <div class="warn" id="warn"></div>
+
+  <div class="app">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="cmdrow">
+      <label for="cmd">$</label>
+      <input id="cmd" spellcheck="false" autocomplete="off">
+      <button id="run" disabled>Run</button>
+    </div>
+    <textarea id="code" spellcheck="false" aria-label="program"></textarea>
+    <div class="outhead"><span id="status">loading the kernel…</span><span id="kbd">Ctrl/⌘ + Enter runs</span></div>
+    <pre id="out" aria-live="polite"></pre>
+  </div>
+  <p class="hint">The first Python run reads ~12 MiB more of the disk image, so on a cold cache it can take ~10 s. Later runs are quick.</p>
+
+  <section>
+    <h2>What's going on</h2>
+    <ul>
+      <li><a href="https://github.com/pithings/unkernel">unkernel</a> is Linux built for a <code>wasm</code> architecture with a real MMU (fork, mmap, page tables). User programs are ordinary <b>aarch64</b> Alpine binaries, run by a small CPU emulator with a JIT inside the kernel. So <code>python3</code>, <code>tcc</code> and <code>lua5.4</code> are the stock Alpine packages.</li>
+      <li>The kernel (~4.6 MiB compressed) comes from the jsDelivr CDN. The disk image (27 MiB, erofs) sits next to this page and is read in pieces with HTTP Range requests: about 4 MiB to boot, more as programs load.</li>
+      <li>Each Run gets a fresh directory under <code>/tmp</code>. The machine itself stays up between runs, so it's quick.</li>
+      <li>The wrapper that turns this into <code>run({ files, cmd }) → { stdout, stderr, code }</code> is ~60 lines: <a href="run-in-linux.js">run-in-linux.js</a>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Limits</h2>
+    <ul>
+      <li><b>No network</b> inside the guest. No <code>pip install</code> or <code>apk add</code> here: the languages are baked into the disk image.</li>
+      <li><b>Slow for heavy compute.</b> User code is emulated: a tight Python loop runs about 28× slower than native CPython. Fine for small programs, not benchmarks.</li>
+      <li><b>Young.</b> unkernel was first published in November 2026 and ships prerelease builds. This page pins one version; things may break on newer ones.</li>
+      <li>Needs WebAssembly JSPI: Chrome/Edge 137+, Firefox 153+, Safari 27+.</li>
+      <li>Batch only: programs get stdin from nowhere and can't be interactive.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Licenses</h2>
+    <p class="note">This page and the wrapper: MIT. unkernel: MIT for its JavaScript SDK; the kernel file <code>unkernel.wasm</code> contains Linux and busybox (GPL-2.0), with source at <a href="https://github.com/pithings/unkernel">github.com/pithings/unkernel</a>. The disk image holds Alpine Linux packages under their own licenses: Python (PSF-2.0), Lua (MIT), tcc (LGPL-2.1), musl (MIT), busybox (GPL-2.0); sources at <a href="https://pkgs.alpinelinux.org">pkgs.alpinelinux.org</a>.</p>
+  </section>
+</main>
+
+<script type="importmap">
+{ "imports": { "unkernel": "https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261130-3ef745b/dist/web.mjs" } }
+</script>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+
+const examples = {
+  Shell: { file: "main.sh", cmd: "sh main.sh", code:
+`echo "kernel: $(uname -sr) on $(uname -m)"
+. /etc/os-release && echo "userland: $PRETTY_NAME"
+
+printf 'banana\\napple\\ncherry\\napple\\n' > fruits.txt
+echo "--- sorted, counted:"
+sort fruits.txt | uniq -c | sort -rn
+
+echo "--- processes and pipes work:"
+seq 1 10 | awk '{ s += $1 } END { print "sum 1..10 =", s }'
+ls -l
+` },
+  Python: { file: "main.py", cmd: "python3 main.py", code:
+`import platform, sys
+from collections import Counter
+
+print("Python", sys.version.split()[0], "on", platform.machine())
+
+text = "the quick brown fox jumps over the lazy dog the end"
+for word, n in Counter(text.split()).most_common(3):
+    print(f"{word:>6} {'#' * n}")
+
+def fib(n):
+    a, b = 0, 1
+    for _ in range(n):
+        yield a
+        a, b = b, a + b
+
+print(list(fib(15)))
+` },
+  C: { file: "main.c", cmd: "tcc -o main main.c && ./main", code:
+`#include <stdio.h>
+#include <sys/utsname.h>
+
+int main(void) {
+    struct utsname u;
+    uname(&u);
+    printf("compiled with tcc, running on %s %s\\n", u.sysname, u.machine);
+
+    long f = 1;
+    for (int i = 1; i <= 12; i++)
+        printf("%2d! = %ld\\n", i, f *= i);
+    return 0;
+}
+` },
+  Lua: { file: "main.lua", cmd: "lua5.4 main.lua", code:
+`print(_VERSION .. " says hi")
+
+local function triangle(n)
+  for i = 1, n do
+    print(string.rep(" ", n - i) .. string.rep("*", 2 * i - 1))
+  end
+end
+triangle(5)
+
+local squares = {}
+for i = 1, 8 do squares[#squares + 1] = i * i end
+print(table.concat(squares, ", "))
+` },
+};
+
+// keep edits per example while switching tabs
+const state = Object.fromEntries(Object.entries(examples).map(([k, v]) => [k, { code: v.code, cmd: v.cmd }]));
+let current;
+function select(name) {
+  if (current) state[current] = { code: $("code").value, cmd: $("cmd").value };
+  current = name;
+  $("code").value = state[name].code;
+  $("cmd").value = state[name].cmd;
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.name === name);
+}
+for (const name of Object.keys(examples)) {
+  const b = Object.assign(document.createElement("button"), { textContent: name, role: "tab" });
+  b.dataset.name = name;
+  b.onclick = () => select(name);
+  $("tabs").append(b);
+}
+select("Shell");
+
+// Tab key inserts spaces in the editor
+$("code").addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || e.shiftKey) return;
+  e.preventDefault();
+  document.execCommand("insertText", false, "    ");
+});
+
+function status(text, cls = "") { $("status").textContent = text; $("status").className = cls; }
+
+if (!("Suspending" in WebAssembly)) {
+  $("warn").style.display = "block";
+  $("warn").textContent = "This browser lacks WebAssembly JSPI, which unkernel needs. Try Chrome or Edge 137+, Firefox 153+ or Safari 27+.";
+  status("can't start in this browser", "bad");
+  throw new Error("no JSPI");
+}
+
+let linux, bootMs;
+try {
+  const { createLinux } = await import("./run-in-linux.js");
+  const t0 = performance.now();
+  linux = await createLinux({ image: new URL("pen.erofs", location.href).href });
+  bootMs = Math.round(performance.now() - t0);
+  const who = await linux.vm.exec("sh", ["-c", ". /etc/os-release; echo $ID"]);
+  if (who.stdout.trim() !== "alpine") throw new Error("disk image didn't mount (got the base system instead)");
+  status(`booted in ${(bootMs / 1000).toFixed(1)} s · ready`, "ok");
+  $("run").disabled = false;
+} catch (e) {
+  status("couldn't start", "bad");
+  $("out").textContent = String(e?.stack || e);
+  throw e;
+}
+window.__demo = { linux, bootMs, select }; // used by the browser check
+
+let busy = false;
+async function run() {
+  if (busy) return;
+  busy = true;
+  $("run").disabled = true;
+  status("running…");
+  const ex = examples[current];
+  try {
+    const r = await linux.run({ files: { [ex.file]: $("code").value }, cmd: $("cmd").value, timeoutMs: 30_000 });
+    const err = Object.assign(document.createElement("span"), { className: "err", textContent: r.stderr });
+    $("out").replaceChildren(r.stdout, err);
+    status(`exit ${r.code} · ${r.ms} ms`, r.code ? "bad" : "ok");
+    return r;
+  } catch (e) {
+    $("out").textContent = String(e);
+    status("error", "bad");
+  } finally {
+    busy = false;
+    $("run").disabled = false;
+  }
+}
+window.__demo.run = run;
+$("run").onclick = run;
+addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); } });
+</script>
+</body>
+</html>

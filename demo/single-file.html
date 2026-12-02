@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- One self-contained file, nothing to host: the kernel comes from a CDN and
+     boots unkernel's base system (busybox), so shell only. Open it from any
+     static host (file:// won't do: module scripts need http). -->
+<meta charset="utf-8">
+<title>shell in a single file</title>
+<textarea id="code" rows="8" cols="70">echo "kernel: $(uname -sr) / $(uname -m)"
+printf 'banana\napple\ncherry\n' > fruits.txt
+sort fruits.txt | nl
+echo "sum: $(( $(seq 100 | paste -sd+) ))"</textarea><br>
+<button id="run" disabled>Run</button> <span id="status">booting…</span>
+<pre id="out"></pre>
+<script type="importmap">
+{ "imports": { "unkernel": "https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261130-3ef745b/dist/web.mjs" } }
+</script>
+<script type="module">
+import { createKernel } from "unkernel";
+const $ = (id) => document.getElementById(id);
+
+const t0 = performance.now();
+const vm = await createKernel(); // no distro: the base system that ships inside unkernel.wasm
+$("status").textContent = `booted in ${Math.round(performance.now() - t0)} ms`;
+$("run").disabled = false;
+$("run").onclick = async () => {
+  await vm.exec("sh", ["-c", "cat > /tmp/main.sh"], { input: $("code").value });
+  const r = await vm.exec("sh", ["/tmp/main.sh"], { cwd: "/tmp" });
+  $("out").textContent = r.stdout + r.stderr;
+  $("status").textContent = `exit ${r.exitCode}`;
+};
+</script>

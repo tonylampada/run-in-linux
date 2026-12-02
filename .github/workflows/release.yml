@@ -1,0 +1,36 @@
+# Publishes to npm through trusted publishing (OIDC): no token anywhere.
+#   tag v0.1.0        → run-in-linux@0.1.0        (repo root)
+#   tag images-v1.0.0 → run-in-linux-images@1.0.0 (images/)
+# The tag must match the package.json version it publishes.
+name: Release
+on:
+  push:
+    tags: ['v*', 'images-v*']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      # no registry-url: with one and no token, npm skips the OIDC exchange
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      # trusted publishing needs npm >= 11.5.1
+      - run: npm install -g npm@latest
+      - name: Pick the package
+        run: |
+          case "$GITHUB_REF_NAME" in
+            images-v*) echo "DIR=images" >> "$GITHUB_ENV"; echo "VER=${GITHUB_REF_NAME#images-v}" >> "$GITHUB_ENV" ;;
+            v*) echo "DIR=." >> "$GITHUB_ENV"; echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV" ;;
+          esac
+      - run: npm ci && npm run join:image && npm test
+      - name: Check the tag matches package.json
+        working-directory: ${{ env.DIR }}
+        run: test "$VER" = "$(node -p "require('./package.json').version")"
+      - run: npm publish --provenance --access public
+        working-directory: ${{ env.DIR }}

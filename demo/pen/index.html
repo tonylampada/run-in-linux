@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- A pen: one HTML file on any static host. The kernel, the lib and the disk
+     image all come from jsDelivr; nothing else is hosted. ?cdn=<base> points
+     it at another copy of the repo (e.g. a local server), ?image=<manifest url>
+     at another image. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>run-in-linux pen</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #222 }
+  textarea, pre { width: 100%; box-sizing: border-box; font: 13px/1.4 ui-monospace, monospace; border: 1px solid #ccc; border-radius: 6px; padding: .6rem }
+  textarea { height: 11rem }
+  pre { background: #111; color: #ddd; min-height: 5rem; white-space: pre-wrap }
+  .err { color: #f88 }
+  small { color: #666 }
+</style>
+<h1>Linux in a pen</h1>
+<p>Shell and Python on a real Linux kernel compiled to WebAssembly
+(<a href="https://unkernel.dev">unkernel</a>), booted in this tab.
+Library: <a href="https://github.com/tonylampada/run-in-linux">run-in-linux</a>.</p>
+<p>
+  <select id="lang"><option value="sh">shell</option><option value="py">Python</option></select>
+  <button id="run" disabled>booting…</button>
+  <small id="stats"></small>
+</p>
+<textarea id="code" spellcheck="false"></textarea>
+<pre id="out"></pre>
+
+<script type="importmap">
+{ "imports": { "unkernel": "https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261130-3ef745b/dist/web.mjs" } }
+</script>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const CDN = q.get("cdn") ?? "https://cdn.jsdelivr.net/gh/tonylampada/run-in-linux@v0.1.0";
+const IMAGE = q.get("image") ?? `${CDN}/images/pen-v1/pen-v1.json`;
+const examples = {
+  sh: { file: "main.sh", cmd: "sh main.sh", code: 'uname -sm\nprintf "%s\\n" pear apple fig | sort\necho "$(( 6 * 7 ))"' },
+  py: { file: "main.py", cmd: "python3 main.py", code: 'import sys\nprint("Python", sys.version.split()[0])\nprint(sum(i * i for i in range(10)))' },
+};
+const $ = (id) => document.getElementById(id);
+const show = () => ($("code").value = examples[$("lang").value].code);
+$("lang").onchange = show;
+show();
+
+const { createLinux } = await import(`${CDN}/src/index.js`);
+const t0 = performance.now();
+const linux = await createLinux({ image: IMAGE });
+const bootMs = Math.round(performance.now() - t0), readyMs = Math.round(performance.now());
+const stat = (extra = "") => ($("stats").textContent = `ready ${readyMs} ms after page start · boot ${bootMs} ms · image read ${(linux.imageStats.bytes / 2 ** 20).toFixed(1)} MiB${extra}`);
+stat();
+$("run").disabled = false;
+$("run").textContent = "Run";
+$("run").onclick = async () => {
+  const ex = examples[$("lang").value];
+  $("run").disabled = true;
+  $("out").textContent = "…";
+  const r = await linux.run({ files: { [ex.file]: $("code").value }, cmd: ex.cmd });
+  $("out").innerHTML = "";
+  $("out").append(r.stdout, Object.assign(document.createElement("span"), { className: "err", textContent: r.stderr }));
+  $("out").dataset.code = r.code;
+  stat(` · run ${r.ms} ms, exit ${r.code}`);
+  $("run").disabled = false;
+};
+</script>
+</html>
