@@ -32,10 +32,17 @@ function route(host, { fetch = globalThis.fetch } = {}) {
     const range = req.headers.get("range");
     if (range && /^bytes=\d+-\d*$/.test(range)) headers.range = range;
     const res = await fetch(`https://${host}${url.pathname}${url.search}`, { method: req.method, headers });
-    const type = res.headers.get("content-type") ?? "";
-    if (req.method === "HEAD" || !TEXT.test(type)) return res;
-    const body = (await res.text()).replace(HTTPS_ALLOWED, "http://$1");
-    return new Response(body, { status: res.status, headers: { "content-type": type } });
+    const type = res.headers.get("content-type") ?? "application/octet-stream";
+    // A browser decodes gzip/br bodies but hides Content-Encoding from a
+    // cross-origin page, so Content-Length (the encoded size) can't be
+    // trusted: answer without it (chunked) and keep only what pip/npm use.
+    const out = { "content-type": type };
+    const cr = res.headers.get("content-range");
+    if (cr) out["content-range"] = cr;
+    const body = req.method === "HEAD" ? null
+      : TEXT.test(type) ? (await res.text()).replace(HTTPS_ALLOWED, "http://$1")
+      : res.body;
+    return new Response(body, { status: res.status, headers: out });
   };
 }
 
